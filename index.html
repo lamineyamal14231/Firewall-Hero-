@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Firewall Hero - AR Cybersecurity Game</title>
+    
+    <!-- Three.js สำหรับกราฟิก 3D -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- MediaPipe Hands สำหรับระบบตรวจจับฝ่ามือ -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #00ffcc;
+            --danger: #ff0055;
+            --bg-dark: rgba(10, 15, 30, 0.85);
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+            user-select: none;
+        }
+        
+        /* วิดีโอจากกล้อง (แสดงเต็มจอเป็นฉากหลัง) */
+        .input_video {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1); /* สลับซ้ายขวาให้เหมือนกระจก */
+            z-index: 1;
+        }
+
+        /* Canvas สำหรับ Three.js โปร่งใสเห็นวิดีโอ */
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+            background: transparent; 
+        }
+
+        /* เอฟเฟกต์หน้าจอแดงตอนโดนโจมตี */
+        #damage-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(255, 0, 0, 0.4);
+            z-index: 15;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.1s ease-out;
+        }
+        .flash { opacity: 1 !important; }
+
+        /* เอฟเฟกต์หน้าจอสั่น */
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+        .shake-screen { animation: shake 0.3s; }
+
+        /* UI ซ้อนทับ */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 20;
+            pointer-events: none;
+        }
+
+        .hud {
+            position: absolute;
+            padding: 20px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            text-shadow: 0 0 10px var(--primary);
+        }
+
+        #score-display { top: 20px; left: 20px; color: var(--primary); }
+        #hp-display { top: 20px; right: 20px; color: var(--danger); text-shadow: 0 0 10px var(--danger); }
+        #gesture-hint { bottom: 30px; left: 50%; transform: translateX(-50%); font-size: 1.2rem; text-align: center; color: #fff; background: rgba(0,0,0,0.5); padding: 10px 20px; border-radius: 30px; border: 1px solid var(--primary); white-space: nowrap;}
+
+        /* หน้าจอ Start / Game Over */
+        .overlay-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: var(--bg-dark);
+            z-index: 30;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            backdrop-filter: blur(5px);
+        }
+
+        h1 {
+            font-size: 3.5rem;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 5px;
+            margin-bottom: 10px;
+            text-shadow: 0 0 20px var(--primary);
+            text-align: center;
+        }
+
+        .subtitle {
+            font-size: 1.2rem;
+            margin-bottom: 30px;
+            color: #aaa;
+            max-width: 600px;
+            text-align: center;
+            line-height: 1.6;
+        }
+
+        .btn {
+            background: rgba(0, 255, 204, 0.1);
+            color: var(--primary);
+            border: 2px solid var(--primary);
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 5px;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            box-shadow: 0 0 15px rgba(0, 255, 204, 0.3) inset;
+        }
+
+        .btn:hover {
+            background: var(--primary);
+            color: #000;
+            box-shadow: 0 0 20px var(--primary);
+        }
+
+        .edu-box {
+            background: rgba(255, 0, 85, 0.2);
+            border: 1px solid var(--danger);
+            padding: 20px;
+            border-radius: 10px;
+            max-width: 500px;
+            margin-bottom: 30px;
+            display: none;
+        }
+
+        #loading {
+            color: var(--primary);
+            font-size: 1.2rem;
+            margin-top: 20px;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.5; }
+            50% { opacity: 1; }
+            100% { opacity: 0.5; }
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- องค์ประกอบวิดีโอสำหรับรับภาพจากกล้อง -->
+    <video class="input_video" autoplay playsinline></video>
+    
+    <!-- Canvas สำหรับเรนเดอร์ 3D (AR) แบบโปร่งใส -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- เอฟเฟกต์โดนโจมตี -->
+    <div id="damage-overlay"></div>
+
+    <!-- UI ซ้อนทับระหว่างเล่น -->
+    <div id="ui-layer" class="hidden">
+        <div id="score-display" class="hud">SCORE: <span id="score-val">0</span></div>
+        <div id="hp-display" class="hud">SYSTEM HP: <span id="hp-val">100</span>%</div>
+        <div id="gesture-hint">✋ แบฝ่ามือ = กางโล่ | ✊ กำมือ = ยิง Antivirus</div>
+    </div>
+
+    <!-- หน้าจอหลัก / เริ่มเกม -->
+    <div id="start-screen" class="overlay-screen">
+        <h1>FIREWALL HERO</h1>
+        <div class="subtitle">
+            ภารกิจปกป้องระบบเครือข่ายจากภัยคุกคามทางไซเบอร์<br>
+            ใช้กล้องของคุณและควบคุมพลังด้วย <b>"มือเปล่า"</b><br><br>
+            <i>กรุณาอนุญาตการเข้าถึงกล้อง (Allow Camera) เพื่อเล่นเกม</i>
+        </div>
+        <div id="loading">กำลังเตรียมระบบ AI ตรวจจับฝ่ามือ... (Loading)</div>
+        <button id="start-btn" class="btn hidden">เริ่มภารกิจ (Start System)</button>
+    </div>
+
+    <!-- หน้าจอ Game Over -->
+    <div id="game-over-screen" class="overlay-screen hidden">
+        <h1 style="color: var(--danger); text-shadow: 0 0 20px var(--danger);">SYSTEM BREACHED</h1>
+        <div class="subtitle">คะแนนของคุณ: <span id="final-score" style="color: white; font-weight: bold; font-size: 1.5rem;">0</span></div>
+        
+        <div id="edu-content" class="edu-box">
+            <h3 style="color: var(--danger); margin-top: 0;">⚠️ ระบบถูกแฮ็ก!</h3>
+            <p style="margin-bottom: 0;"><b>Firewall</b> คือระบบรักษาความปลอดภัยที่คอยตรวจสอบและคัดกรองข้อมูลที่ผ่านเข้าออกเครือข่าย เมื่อคุณปล่อยให้ Malware หลุดเข้ามา มันสามารถขโมยข้อมูลหรือทำลายระบบของคุณได้ โปรดระวังตัวให้มากขึ้นฮีโร่!</p>
+        </div>
+
+        <button id="restart-btn" class="btn">Reboot System</button>
+    </div>
+
+    <script>
+        // ==========================================
+        // ระบบเสียงสังเคราะห์ (Web Audio API)
+        // ==========================================
+        let audioCtx;
+        let bgmInterval;
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            const t = audioCtx.currentTime;
+
+            if (type === 'shoot') {
+                // เสียงปืน M4A1 (Assault Rifle)
+                // 1. เสียงกระแทกและกลไก (Punch & Body)
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(800, t); // เริ่มด้วยความถี่สูงให้มีความคม
+                osc.frequency.exponentialRampToValueAtTime(100, t + 0.05); // ตกกระแทกอย่างรวดเร็ว
+                osc.frequency.exponentialRampToValueAtTime(10, t + 0.15);
+                gainNode.gain.setValueAtTime(0.8, t);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+                osc.start(t);
+                osc.stop(t + 0.15);
+
+                // 2. เสียงระเบิดดินปืนที่แหลมคม (Sharp Crack)
+                const bufferSize = audioCtx.sampleRate * 0.15;
+                const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                const noise = audioCtx.createBufferSource();
+                noise.buffer = buffer;
+                
+                const noiseFilter = audioCtx.createBiquadFilter();
+                noiseFilter.type = 'bandpass'; // ใช้ bandpass บีบเสียงให้แน่น
+                noiseFilter.frequency.value = 2500; // เน้นย่านเสียงแหลม
+                
+                const noiseGain = audioCtx.createGain();
+                noiseGain.gain.setValueAtTime(1.5, t); // เร่งเสียง Crack ให้ดังขึ้น
+                noiseGain.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+                
+                noise.connect(noiseFilter);
+                noiseFilter.connect(noiseGain);
+                noiseGain.connect(audioCtx.destination);
+                noise.start(t);
+                noise.stop(t + 0.15);
+                
+                // 3. เสียงโลหะกังวานของกลไกปืน (Metallic Ring)
+                const ringOsc = audioCtx.createOscillator();
+                const ringGain = audioCtx.createGain();
+                ringOsc.connect(ringGain);
+                ringGain.connect(audioCtx.destination);
+                ringOsc.type = 'triangle';
+                ringOsc.frequency.setValueAtTime(3000, t); // ความถี่โลหะ
+                ringGain.gain.setValueAtTime(0.15, t);
+                ringGain.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
+                ringOsc.start(t);
+                ringOsc.stop(t + 0.1);
+            } else if (type === 'shield') {
+                // เสียงโล่ทำงาน
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(300, t);
+                gainNode.gain.setValueAtTime(0.05, t);
+                gainNode.gain.linearRampToValueAtTime(0, t + 0.1);
+                osc.start(t);
+                osc.stop(t + 0.1);
+            } else if (type === 'hit') {
+                // เสียงตอนโดนชนธรรมดา
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(100, t);
+                osc.frequency.exponentialRampToValueAtTime(10, t + 0.2);
+                gainNode.gain.setValueAtTime(0.2, t);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, t + 0.2);
+                osc.start(t);
+                osc.stop(t + 0.2);
+            } else if (type === 'kill') {
+                // เสียงกำจัดไวรัสสะใจแบบ Retro 8-bit
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(800, t);
+                osc.frequency.exponentialRampToValueAtTime(100, t + 0.15);
+                gainNode.gain.setValueAtTime(0.3, t);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+                osc.start(t);
+                osc.stop(t + 0.15);
+            } else if (type === 'roar') {
+                // เสียงคำราม
+                const bufferSize = audioCtx.sampleRate * 1.5; 
+                const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1; 
+                }
+                
+                const noiseSource = audioCtx.createBufferSource();
+                noiseSource.buffer = buffer;
+                
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(800, t);
+                filter.frequency.exponentialRampToValueAtTime(50, t + 1.5);
+                
+                const roarGain = audioCtx.createGain();
+                roarGain.gain.setValueAtTime(0, t);
+                roarGain.gain.linearRampToValueAtTime(1.5, t + 0.1);
+                roarGain.gain.exponentialRampToValueAtTime(0.01, t + 1.5);
+                
+                const lowOsc = audioCtx.createOscillator();
+                lowOsc.type = 'sawtooth';
+                lowOsc.frequency.setValueAtTime(100, t);
+                lowOsc.frequency.exponentialRampToValueAtTime(30, t + 1.5);
+                
+                noiseSource.connect(filter);
+                filter.connect(roarGain);
+                lowOsc.connect(roarGain);
+                roarGain.connect(audioCtx.destination);
+                
+                noiseSource.start(t);
+                lowOsc.start(t);
+                noiseSource.stop(t + 1.5);
+                lowOsc.stop(t + 1.5);
+            }
+        }
+
+        // สร้างเพลงพื้นหลังซาวด์เบาๆ นุ่มนวล (Ambient Sci-fi)
+        function startBGM() {
+            if (!audioCtx) return;
+            stopBGM();
+            
+            const notes = [220.00, 246.94, 261.63, 196.00]; 
+            let step = 0;
+
+            bgmInterval = setInterval(() => {
+                if (!isPlaying || audioCtx.state !== 'running') return;
+                
+                const osc = audioCtx.createOscillator();
+                const gainNode = audioCtx.createGain();
+                
+                osc.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+
+                osc.type = 'sine'; // ใช้คลื่น Sine นุ่มนวลที่สุด
+                osc.frequency.setValueAtTime(notes[step], audioCtx.currentTime);
+
+                // ค่อยๆ ดังขึ้นและจางหายไป (Fade in/out)
+                gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+                gainNode.gain.linearRampToValueAtTime(0.08, audioCtx.currentTime + 0.5);
+                gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 2.0);
+
+                osc.start(audioCtx.currentTime);
+                osc.stop(audioCtx.currentTime + 2.0);
+
+                step = (step + 1) % notes.length; 
+            }, 2000); // เล่นช้าๆ ลอยๆ
+        }
+
+        function stopBGM() {
+            if (bgmInterval) {
+                clearInterval(bgmInterval);
+                bgmInterval = null;
+            }
+        }
+
+        // ==========================================
+        // ตัวแปรระบบเกม (Game State)
+        // ==========================================
+        let isPlaying = false;
+        let score = 0;
+        let hp = 100;
+        let enemies = [];
+        let projectiles = [];
+        let particles = [];
+        let lastShootTime = 0;
+        let lastShieldSoundTime = 0;
+        
+        // ตัวแปร Three.js
+        let scene, camera, renderer;
+        let playerShieldMesh;
+        
+        // ตัวแปรติดตามมือ
+        let handPosition = new THREE.Vector3();
+        let currentGesture = 'none'; 
+        
+        // รายการอีโมจิสัตว์
+        const normalEmojis = ['🕷️', '🦂', '🦇', '🦟', '🐍'];
+        const trojanEmojis = ['🦖', '🦍', '🦈', '🐅'];
+
+        // DOM Elements
+        const videoElement = document.getElementsByClassName('input_video')[0];
+        const canvasElement = document.getElementById('gameCanvas');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const uiLayer = document.getElementById('ui-layer');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const loadingText = document.getElementById('loading');
+        
+        // ==========================================
+        // 1. ตั้งค่า Three.js (ฉาก AR)
+        // ==========================================
+        function initThreeJS() {
+            scene = new THREE.Scene();
+            
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 5;
+
+            renderer = new THREE.WebGLRenderer({ canvas: canvasElement, alpha: true, antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+            const pointLight = new THREE.PointLight(0x00ffcc, 1, 100);
+            pointLight.position.set(0, 0, 5);
+            scene.add(pointLight);
+
+            // สร้างโล่ Firewall (เกราะโฮโลแกรม Sci-Fi)
+            const shieldGeo = new THREE.CircleGeometry(1.2, 32);
+            const shieldMat = new THREE.MeshBasicMaterial({ 
+                color: 0x00aaff, 
+                side: THREE.DoubleSide, 
+                transparent: true, 
+                opacity: 0.3
+            });
+            playerShieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
+            
+            const edges = new THREE.EdgesGeometry(new THREE.CircleGeometry(1.2, 32));
+            const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x00ffff, linewidth: 2 }));
+            playerShieldMesh.add(line);
+
+            playerShieldMesh.visible = false;
+            scene.add(playerShieldMesh);
+
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ==========================================
+        // 2. ระบบเกมเพลย์
+        // ==========================================
+        
+        // ฟังก์ชันแปลงอีโมจิเป็น Texture 3D
+        function createEmojiTexture(emoji) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.font = '100px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(emoji, 64, 70); // วาดอีโมจิตรงกลาง
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function spawnEnemy() {
+            if (!isPlaying) return;
+            
+            const isTrojan = Math.random() > 0.7;
+            const emojiList = isTrojan ? trojanEmojis : normalEmojis;
+            const emoji = emojiList[Math.floor(Math.random() * emojiList.length)];
+            
+            const texture = createEmojiTexture(emoji);
+            const mat = new THREE.SpriteMaterial({ map: texture });
+            const enemy = new THREE.Sprite(mat);
+            
+            // ขยายขนาด Sprite
+            enemy.scale.set(1.5, 1.5, 1);
+            if(isTrojan) enemy.scale.set(2.5, 2.5, 1);
+            
+            // สุ่มตำแหน่งเกิดรอบๆ และพุ่งเข้าหาหน้าจอ (ทุกทิศทาง)
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 6 + Math.random() * 6;
+            const depth = -10 - Math.random() * 5;
+            
+            enemy.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius, depth);
+            
+            enemy.userData = {
+                speed: isTrojan ? 0.08 : 0.05,
+                type: isTrojan ? 'Trojan' : 'Worm',
+                hp: isTrojan ? 2 : 1,
+                colorHex: isTrojan ? 0xff0000 : 0xffaa00, // สำหรับสีตอนระเบิด
+                baseY: enemy.position.y,
+                wigglePhase: Math.random() * Math.PI * 2
+            };
+            
+            scene.add(enemy);
+            enemies.push(enemy);
+            
+            let spawnRate = Math.max(500, 2000 - (score * 10));
+            setTimeout(spawnEnemy, spawnRate);
+        }
+
+        function shootAntivirus() {
+            const now = Date.now();
+            if (now - lastShootTime < 300) return; 
+            lastShootTime = now;
+
+            playSound('shoot');
+
+            // เปลี่ยนกระสุนเป็นรูปทรงกระสุนปืนไรเฟิล
+            const geo = new THREE.CylinderGeometry(0.01, 0.04, 0.6, 8);
+            geo.rotateX(-Math.PI / 2); // ชี้หัวไปข้างหน้า
+            
+            const mat = new THREE.MeshBasicMaterial({ color: 0xffcc00 }); // สีทองแดงสว่าง
+            const bullet = new THREE.Mesh(geo, mat);
+            
+            bullet.position.copy(handPosition);
+            scene.add(bullet);
+            projectiles.push(bullet);
+        }
+
+        function createExplosion(position, colorHex) {
+            const particleCount = 15;
+            const geo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+            const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+            
+            for (let i = 0; i < particleCount; i++) {
+                const particle = new THREE.Mesh(geo, mat);
+                particle.position.copy(position);
+                
+                particle.userData = {
+                    velocity: new THREE.Vector3(
+                        (Math.random() - 0.5) * 0.4,
+                        (Math.random() - 0.5) * 0.4,
+                        (Math.random() - 0.5) * 0.4
+                    ),
+                    life: 1.0 
+                };
+                
+                scene.add(particle);
+                particles.push(particle);
+            }
+        }
+
+        function updateGame() {
+            if (!isPlaying) return;
+            const now = Date.now();
+
+            // 0. อัปเดตเอฟเฟกต์ระเบิด
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.position.add(p.userData.velocity);
+                p.userData.life -= 0.05; 
+                p.material.opacity = p.userData.life;
+                
+                if (p.userData.life <= 0) {
+                    scene.remove(p);
+                    particles.splice(i, 1);
+                }
+            }
+
+            // 1. อัปเดตกระสุน (ล็อกเป้าอัตโนมัติ)
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                let bullet = projectiles[i];
+                
+                let targetEnemy = null;
+                let minDistance = Infinity;
+                
+                for (let e = 0; e < enemies.length; e++) {
+                    let d = bullet.position.distanceTo(enemies[e].position);
+                    if (d < minDistance) {
+                        minDistance = d;
+                        targetEnemy = enemies[e];
+                    }
+                }
+                
+                if (targetEnemy) {
+                    const direction = new THREE.Vector3().subVectors(targetEnemy.position, bullet.position).normalize();
+                    bullet.position.add(direction.multiplyScalar(0.4));
+                    
+                    // หันหัวกระสุนไรเฟิลไปทางเป้าหมายเสมอ
+                    bullet.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), direction);
+                } else {
+                    bullet.position.z -= 0.4; 
+                    bullet.rotation.set(0, 0, 0);
+                }
+                
+                if (bullet.position.z < -20 || bullet.position.z > 5 || Math.abs(bullet.position.x) > 15 || Math.abs(bullet.position.y) > 15) {
+                    scene.remove(bullet);
+                    projectiles.splice(i, 1);
+                    continue;
+                }
+                
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    let enemy = enemies[j];
+                    if (bullet.position.distanceTo(enemy.position) < 0.8) {
+                        enemy.userData.hp -= 1;
+                        scene.remove(bullet);
+                        projectiles.splice(i, 1);
+                        
+                        if (enemy.userData.hp <= 0) {
+                            playSound('kill');
+                            createExplosion(enemy.position, enemy.userData.colorHex);
+                            scene.remove(enemy);
+                            enemies.splice(j, 1);
+                            score += (enemy.userData.type === 'Trojan' ? 20 : 10);
+                            document.getElementById('score-val').innerText = score;
+                        } else {
+                            // เอฟเฟกต์กระพริบแดงตอนโดนยิง
+                            enemy.material.color.setHex(0xff0000);
+                            setTimeout(() => { if(enemy.material) enemy.material.color.setHex(0xffffff); }, 100);
+                        }
+                        break;
+                    }
+                }
+            }
+
+            // 2. อัปเดตศัตรู
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let enemy = enemies[i];
+                
+                const target = new THREE.Vector3(0, 0, camera.position.z);
+                const direction = new THREE.Vector3().subVectors(target, enemy.position).normalize();
+                
+                enemy.position.add(direction.multiplyScalar(enemy.userData.speed));
+                
+                // แอนิเมชันขยับดิ้นดุ๊กดิ๊กเหมือนสัตว์กำลังบิน
+                enemy.userData.wigglePhase += 0.1;
+                enemy.position.y += Math.sin(enemy.userData.wigglePhase) * 0.03;
+                enemy.position.x += Math.cos(enemy.userData.wigglePhase) * 0.02;
+
+                // ตรวจสอบการกางโล่ Firewall
+                if (currentGesture === 'open' && playerShieldMesh.visible) {
+                    if (Math.abs(enemy.position.z - playerShieldMesh.position.z) < 1.5 &&
+                        enemy.position.distanceTo(playerShieldMesh.position) < 1.8) {
+                        
+                        playSound('shield');
+                        playSound('kill'); // เพิ่มเสียงทำลาย
+                        createExplosion(enemy.position, 0x00aaff); // เอฟเฟกต์ระเบิดสีฟ้า
+                        scene.remove(enemy);
+                        enemies.splice(i, 1);
+                        score += 5; 
+                        document.getElementById('score-val').innerText = score;
+                        
+                        playerShieldMesh.material.opacity = 0.8;
+                        setTimeout(() => { if(playerShieldMesh) playerShieldMesh.material.opacity = 0.3; }, 150);
+                        continue;
+                    }
+                }
+
+                // ถ้าไวรัสหลุดเข้ามาถึงตัว (ชนหน้าจอ)
+                if (enemy.position.z > camera.position.z - 1) {
+                    scene.remove(enemy);
+                    enemies.splice(i, 1);
+                    hp -= (enemy.userData.type === 'Trojan' ? 15 : 5);
+                    document.getElementById('hp-val').innerText = Math.max(0, hp);
+                    
+                    if (enemy.userData.type === 'Trojan') {
+                        playSound('roar');
+                    } else {
+                        playSound('hit');
+                    }
+                    
+                    document.body.classList.add('shake-screen');
+                    document.getElementById('damage-overlay').classList.add('flash');
+                    
+                    setTimeout(() => {
+                        document.body.classList.remove('shake-screen');
+                        document.getElementById('damage-overlay').classList.remove('flash');
+                    }, 300);
+
+                    if (hp <= 0) {
+                        gameOver();
+                    }
+                }
+            }
+
+            // 3. อัปเดตตำแหน่งโล่ตามมือ
+            if (currentGesture === 'open') {
+                playerShieldMesh.visible = true;
+                playerShieldMesh.position.copy(handPosition);
+                playerShieldMesh.rotation.z += 0.02;
+                
+                if (now - lastShieldSoundTime > 500) {
+                    playSound('shield');
+                    lastShieldSoundTime = now;
+                }
+            } else {
+                playerShieldMesh.visible = false;
+            }
+            
+            // กำมือเพื่อยิง
+            if (currentGesture === 'fist') {
+                shootAntivirus();
+            }
+        }
+
+        // ==========================================
+        // 3. ระบบ AI ตรวจจับฝ่ามือ (MediaPipe)
+        // ==========================================
+        function calculateDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
+        }
+
+        function onResults(results) {
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                currentGesture = 'none';
+                return;
+            }
+
+            const landmarks = results.multiHandLandmarks[0];
+            
+            let screenX = (1 - landmarks[9].x - 0.5) * 12; 
+            let screenY = -(landmarks[9].y - 0.5) * 8;
+            
+            handPosition.x += (screenX - handPosition.x) * 0.3;
+            handPosition.y += (screenY - handPosition.y) * 0.3;
+            handPosition.z = 2;
+
+            let distIndex = calculateDistance(landmarks[0], landmarks[8]);
+            let distMiddle = calculateDistance(landmarks[0], landmarks[12]);
+            
+            if (distIndex < 0.25 && distMiddle < 0.25) {
+                currentGesture = 'fist'; 
+            } else if (distIndex > 0.4 && distMiddle > 0.4) {
+                currentGesture = 'open'; 
+            } else {
+                currentGesture = 'none';
+            }
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        hands.setOptions({
+            maxNumHands: 1, 
+            modelComplexity: 1, 
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        // ==========================================
+        // 4. ควบคุมหน้าจอและการรันระบบ
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+            updateGame();
+            renderer.render(scene, camera);
+        }
+
+        function startGame() {
+            initAudio(); 
+            startBGM();  
+            
+            score = 0;
+            hp = 100;
+            document.getElementById('score-val').innerText = score;
+            document.getElementById('hp-val').innerText = hp;
+            
+            enemies.forEach(e => scene.remove(e));
+            projectiles.forEach(p => scene.remove(p));
+            particles.forEach(p => scene.remove(p));
+            enemies = [];
+            projectiles = [];
+            particles = [];
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            uiLayer.classList.remove('hidden');
+            
+            isPlaying = true;
+            setTimeout(spawnEnemy, 1000);
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            stopBGM(); 
+            playSound('roar'); 
+            uiLayer.classList.add('hidden');
+            gameOverScreen.classList.remove('hidden');
+            document.getElementById('final-score').innerText = score;
+            document.getElementById('edu-content').style.display = 'block';
+        }
+
+        async function init() {
+            initThreeJS();
+            
+            const cameraUtils = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+            
+            try {
+                await cameraUtils.start();
+                loadingText.classList.add('hidden');
+                startBtn.classList.remove('hidden');
+                animate();
+            } catch (error) {
+                loadingText.innerText = "ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาต (Allow Camera) และรีเฟรชหน้าเว็บ";
+                console.error("Camera Error: ", error);
+            }
+        }
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+        window.onload = init;
+
+    </script>
+</body>
+</html>
